@@ -13,3 +13,18 @@ __pycache__/
 *.db
 data/
 probe_output/
+
+# Local database
+data/*.db
+data/*.db-shm
+data/*.db-wal
+
+# Environment secrets
+.env
+
+# Customer and evaluation datasets
+ndr_events.jsonl
+sample_conversations.jsonl
+
+# Local editor settings
+.vscode/
