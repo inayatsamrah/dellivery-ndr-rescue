@@ -1,8 +1,10 @@
 
 import re
 import json
+import unicodedata
 from pathlib import Path
 from datetime import datetime, timezone
+from app.llm_provider import classify_intent_llm
 
 
 # --------------------------------------------------
@@ -46,26 +48,29 @@ def utc_now():
 
 
 def normalize_message(message):
-    """Normalize customer text."""
+    """Normalize customer text without damaging Unicode characters."""
 
     if not isinstance(message, str):
         return ""
 
-    return re.sub(
-        r"\s+",
-        " ",
-        message.strip().lower()
-    )
+    message = unicodedata.normalize("NFC", message)
+    message = message.casefold()
+
+    return re.sub(r"\s+", " ", message.strip())
 
 
 def contains_pattern(text, patterns):
-    """Check whether any pattern matches."""
+    """Check whether any normalized pattern matches."""
 
-    return any(
-        re.search(pattern, text, re.IGNORECASE)
-        for pattern in patterns
-    )
+    text = normalize_message(text)
 
+    for pattern in patterns:
+        pattern = unicodedata.normalize("NFC", pattern).casefold()
+
+        if re.search(pattern, text, re.IGNORECASE):
+            return True
+
+    return False
 
 # --------------------------------------------------
 # INTENT CLASSIFICATION
@@ -240,37 +245,113 @@ def detect_intent(message):
 # CONVERSATION CLASSIFICATION
 # --------------------------------------------------
 
-def classify_conversation(conversation):
+
+def safe_message_for_llm(message):
+    """
+    Conservative privacy gate before external LLM processing.
+    Returns None whenever a message may contain personal information.
+    """
+
+    if not isinstance(message, str) or not message.strip():
+        return None
+
+    text = message.strip()
+
+    sensitive_patterns = [
+        # English address and identity indicators
+        r"\b(address|flat|apartment|house|street|road|sector|landmark)\b",
+        r"\b(pincode|pin code|phone|mobile|email|contact number)\b",
+        r"\b(my name is|name is|my address is)\b",
+
+        # Hindi address and identity indicators
+        r"पता|मकान|घर का नंबर|गली|सड़क|पिनकोड|मोबाइल|फोन",
+        r"मेरा नाम|मेरा पता",
+
+        # Tamil address and identity indicators
+        r"முகவரி|வீடு|தெரு|சாலை|அஞ்சல் குறியீடு|கைபேசி|தொலைபேசி",
+        r"என் பெயர்|என் முகவரி",
+
+        # Email addresses
+        r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}",
+
+        # Indian mobile numbers with optional country code
+        r"(?<!\d)(?:\+91[\s-]?)?[6-9]\d{9}(?!\d)",
+
+        # International-style phone numbers
+        r"(?<!\d)\+?\d[\d\s().-]{7,}\d(?!\d)",
+
+        # Any numeric characters, including pincodes and house numbers
+        r"\d",
+    ]
+
+    for pattern in sensitive_patterns:
+        if re.search(pattern, text, re.IGNORECASE):
+            return None
+
+    return normalize_message(text)
+
+
+
+def classify_with_fallback(message):
+    """
+    Use local rules first, then Groq if the local result is unclear.
+    """
+
+    local_intent = detect_intent(message)
+
+    # Local rules have priority.
+    if local_intent and local_intent != "redirect":
+        return local_intent
+
+    safe_message = safe_message_for_llm(message)
+
+    if not safe_message:
+        return local_intent or "redirect"
+
+    result = classify_intent_llm(safe_message)
+
+    if not result:
+        return local_intent or "redirect"
+
+    intent = result.get("intent")
+    confidence = result.get("confidence", 0)
+
+    if intent not in SUPPORTED_ACTIONS:
+        return local_intent or "redirect"
+
+    if not isinstance(confidence, (int, float)) or not 0 <= confidence <= 1:
+        return local_intent or "redirect"
+
+    if confidence < 0.70:
+        return local_intent or "redirect"
+
+    return intent
+
+def classify_conversation(conversation, use_llm=True):
     """
     Classify a complete customer conversation.
 
-    STOP takes priority across all customer turns.
-    Empty conversations are classified as no_reply.
+    STOP always takes priority across all customer turns.
+    Local rules are preferred; Groq handles unclear messages.
     """
 
-    customer_turns = conversation.get(
-        "customer_turns",
-        []
-    )
+    customer_turns = conversation.get("customer_turns", [])
 
     if not customer_turns:
         return "no_reply"
 
-    # Legal opt-out check across every turn.
-
+    # STOP check across every customer turn.
     for message in customer_turns:
-
         if detect_intent(message) == "opt_out":
             return "opt_out"
 
-    # Process the first meaningful customer message.
-
+    # First meaningful customer message determines the intent.
     for message in customer_turns:
+        if detect_intent(message):
+            if use_llm:
+                return classify_with_fallback(message)
 
-        intent = detect_intent(message)
-
-        if intent:
-            return intent
+            return detect_intent(message)
 
     return "redirect"
 
@@ -336,7 +417,7 @@ def evaluate_classifier():
             "gold", {}
         ).get("action")
 
-        predicted = classify_conversation(conversation)
+        predicted = classify_conversation(conversation, use_llm=False)
 
         if expected not in SUPPORTED_ACTIONS:
             raise ValueError(

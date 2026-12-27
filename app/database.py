@@ -227,6 +227,50 @@ def initialize_database(db_path=DB_PATH):
               AND status IN ('pending', 'unknown', 'succeeded')
         """)
 
+                # Customer conversation state.
+        # Store state and collected details separately from NDR records.
+
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS conversations (
+                conversation_id TEXT PRIMARY KEY,
+                ndr_id TEXT NOT NULL,
+                awb TEXT NOT NULL,
+                channel TEXT NOT NULL DEFAULT 'eval',
+                language TEXT,
+                state TEXT NOT NULL DEFAULT 'waiting_for_reply'
+                    CHECK (
+                        state IN (
+                            'waiting_for_reply',
+                            'collecting_details',
+                            'awaiting_confirmation',
+                            'ready_to_write',
+                            'closed',
+                            'handed_to_ops'
+                        )
+                    ),
+                intent TEXT,
+                collected_details_json TEXT NOT NULL DEFAULT '{}',
+                confirmation_received INTEGER NOT NULL DEFAULT 0
+                    CHECK (confirmation_received IN (0, 1)),
+                reminder_sent INTEGER NOT NULL DEFAULT 0
+                    CHECK (reminder_sent IN (0, 1)),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+
+                FOREIGN KEY (ndr_id)
+                    REFERENCES ndr_cases(ndr_id)
+            )
+        """)
+
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_conversations_ndr
+            ON conversations(ndr_id)
+        """)
+
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_conversations_state
+            ON conversations(state)
+        """)
         # NDR event timeline.
         # details_json must contain sanitized details, not raw PII.
 

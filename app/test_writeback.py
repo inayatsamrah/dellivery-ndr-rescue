@@ -57,7 +57,7 @@ def main():
             fake_tms = FakeTMSClient()
 
             payload = {
-                "date": "2026-12-26",
+                "date": "2026-12-28",
                 "slot": "10:00-14:00",
                 "note": "Customer confirmed test reattempt",
             }
