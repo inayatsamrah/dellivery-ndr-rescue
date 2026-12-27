@@ -1,6 +1,7 @@
 
 import re
 import json
+import os
 import unicodedata
 from pathlib import Path
 from datetime import datetime, timezone
@@ -13,7 +14,7 @@ from app.llm_provider import classify_intent_llm
 
 ROOT = Path(__file__).resolve().parent.parent
 
-SAMPLE_FILE = ROOT / "sample_conversations.jsonl"
+SAMPLE_FILE = Path(os.getenv("SAMPLE_CONVERSATIONS_FILE", str(ROOT / "sample_conversations.jsonl")))
 
 
 SUPPORTED_LANGUAGES = {

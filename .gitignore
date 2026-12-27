@@ -28,3 +28,9 @@ sample_conversations.jsonl
 
 # Local editor settings
 .vscode/
+# Private project and client materials
+client_brief.md
+kickoff_transcript.md
+
+# Internal write-check utility
+scripts/write_check.py

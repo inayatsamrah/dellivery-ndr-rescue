@@ -292,6 +292,23 @@ def initialize_database(db_path=DB_PATH):
             ON timeline_events(ndr_id, created_at)
         """)
 
+        # Customer-wide STOP suppression.
+        # Store only an HMAC of the normalized phone number.
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS customer_suppressions (
+                phone_hash TEXT PRIMARY KEY,
+                source_ndr_id TEXT,
+                created_at TEXT NOT NULL,
+                tms_sync_status TEXT NOT NULL DEFAULT 'pending'
+                    CHECK (
+                        tms_sync_status IN (
+                            'pending',
+                            'succeeded',
+                            'failed'
+                        )
+                    )
+            )
+        """)
         connection.commit()
 
     except Exception:
